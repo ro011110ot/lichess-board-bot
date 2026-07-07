@@ -105,12 +105,21 @@ export function createBot(): { bot: Bot; gameManager: GameManager } {
     });
 
   bot.use((ctx, next) => {
-    if (config.allowedChatId !== undefined && ctx.chat?.id !== config.allowedChatId) {
-      return; // ignore messages from anyone but the configured owner
+    const chatId = ctx.chat?.id;
+    if (chatId === undefined) {
+      return; // no chat context to authorize against — fail closed
     }
-    if (ctx.chat?.id !== undefined) {
-      activeChatId = ctx.chat.id; // remember where to push background notifications
+    if (config.allowedChatId !== undefined) {
+      // Explicitly configured owner: only ever serve that chat.
+      if (chatId !== config.allowedChatId) return;
+    } else if (activeChatId === undefined) {
+      // No owner configured yet: trust the first chat that reaches the bot and lock onto it,
+      // so an unconfigured bot isn't left open to anyone who discovers its username.
+      activeChatId = chatId;
+    } else if (chatId !== activeChatId) {
+      return; // already locked to the first chat this run — ignore everyone else
     }
+    activeChatId = chatId; // remember where to push background notifications
     return next();
   });
 
@@ -120,8 +129,8 @@ export function createBot(): { bot: Bot; gameManager: GameManager } {
   bot.command("start", async (ctx) => {
     const restrictionNotice =
       config.allowedChatId === undefined
-        ? "\n\n⚠️ Anyone who finds this bot can currently use it — set TELEGRAM_ALLOWED_CHAT_ID " +
-          `to ${ctx.chat.id} in .env and restart to restrict it to this chat.`
+        ? "\n\n⚠️ I'm now locked to this chat for the current run, but that resets on restart. " +
+          `Set TELEGRAM_ALLOWED_CHAT_ID to ${ctx.chat.id} in .env and restart to keep it restricted to this chat.`
         : "";
     await ctx.reply(
       "Hi! I'm a bridge between a physical chess board and lichess.\n" +
