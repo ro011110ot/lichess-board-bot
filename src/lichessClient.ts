@@ -68,16 +68,27 @@ async function* streamNdjson(path: string, signal?: AbortSignal): AsyncGenerator
       while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, newlineIndex).trim();
         buffer = buffer.slice(newlineIndex + 1);
-        if (line) {
-          debugLog(`[lichess] stream ${path} <- ${line}`);
-          yield JSON.parse(line);
-        } else {
+        if (!line) {
           debugLog(`[lichess] stream ${path} <- (heartbeat)`);
+          continue;
         }
+        debugLog(`[lichess] stream ${path} <- ${line}`);
+        let parsed: any;
+        try {
+          parsed = JSON.parse(line);
+        } catch (err) {
+          // A single malformed line shouldn't tear down (and force a reconnect of) the whole
+          // stream — log it and keep reading.
+          console.error(`[lichess] stream ${path}: skipping unparseable line: ${line}`, err);
+          continue;
+        }
+        yield parsed;
       }
     }
   } finally {
-    reader.releaseLock();
+    // Cancel rather than just releasing the lock, so the underlying HTTP connection is torn
+    // down when the consumer stops early (e.g. the game is superseded) instead of leaking.
+    await reader.cancel().catch(() => {});
     debugLog(`[lichess] stream closed: ${path}`);
   }
 }
@@ -141,7 +152,8 @@ export async function seekGame(params: TimeControl & { rated: boolean }): Promis
       debugLog(`[lichess] seek stream <- ${text ? text : "(heartbeat)"}`);
     }
   } finally {
-    reader.releaseLock();
+    // Cancel to close the seek's HTTP connection (and thus the seek itself) on early exit.
+    await reader.cancel().catch(() => {});
     debugLog("[lichess] seek stream closed: /api/board/seek");
   }
 }

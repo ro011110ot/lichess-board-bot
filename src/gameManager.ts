@@ -41,7 +41,14 @@ export class GameManager {
     this.accountId = account.id;
     this.notify(`👋 Connected to lichess as *${escapeMd(account.username)}*. Waiting for a game to start...`);
     void this.listenEvents();
-    console.log(await this.syncActiveGame());
+    // Surface the result to the owner chat, not just the server console — if a game was already
+    // in progress on startup, they should hear about it in Telegram.
+    try {
+      this.notify(await this.syncActiveGame());
+    } catch (err) {
+      console.error("Startup sync failed:", err);
+      this.notify(`⚠️ Couldn't check lichess for a game in progress: ${escapeMd((err as Error).message)}`);
+    }
   }
 
   /**
@@ -118,7 +125,13 @@ export class GameManager {
       return await fn();
     } finally {
       this.eventStreamSuspended = false;
-      this.syncActiveGame().catch((err) => console.error("Post-seek sync failed:", err));
+      this.syncActiveGame().catch((err) => {
+        console.error("Post-seek sync failed:", err);
+        this.notify(
+          `⚠️ Couldn't re-check lichess for a matched game: ${escapeMd((err as Error).message)}. ` +
+            `If a game started, use /sync to connect to it.`,
+        );
+      });
     }
   }
 
@@ -151,10 +164,21 @@ export class GameManager {
         for await (const msg of streamGame(gameId)) {
           if (this.gameId !== gameId) return; // superseded, or finished (gameId cleared in handleGameState)
           attempt = 0; // stream is alive and delivering data
-          if (msg.type === "gameFull") {
-            this.handleGameFull(msg);
-          } else if (msg.type === "gameState") {
-            this.handleGameState(msg);
+          try {
+            if (msg.type === "gameFull") {
+              this.handleGameFull(msg);
+            } else if (msg.type === "gameState") {
+              this.handleGameState(msg);
+            }
+          } catch (err) {
+            // A failure to process a single update (e.g. a move chess.js can't replay) is not a
+            // dropped connection — surface it instead of letting it trip the reconnect logic and
+            // eventually discard the game as "unrecoverable".
+            console.error("Failed to process game update:", err);
+            this.notify(
+              `⚠️ Couldn't process an update from lichess: ${escapeMd((err as Error).message)}. ` +
+                `The board I'm showing may be out of date — use /status or /sync to re-check.`,
+            );
           }
         }
         if (this.gameId !== gameId) return; // finished cleanly, already handled
