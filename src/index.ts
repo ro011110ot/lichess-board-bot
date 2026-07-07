@@ -16,8 +16,9 @@ process.on("uncaughtException", (err) => {
 async function main() {
   if (config.allowedChatId === undefined) {
     console.warn(
-      "⚠️  TELEGRAM_ALLOWED_CHAT_ID is not set — this bot will respond to anyone who messages it. " +
-        "Send /start in Telegram to get your chat id, then add it to .env.",
+      "⚠️  TELEGRAM_ALLOWED_CHAT_ID is not set — the bot will lock onto the first chat that " +
+        "messages it this run, but that resets on restart. Send /start in Telegram to get your " +
+        "chat id, then add it to .env to keep it restricted across restarts.",
     );
   }
 
