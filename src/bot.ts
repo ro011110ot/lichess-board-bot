@@ -3,7 +3,7 @@ import { Menu } from "@grammyjs/menu";
 import { challengeUser, type TimeControl } from "./lichessClient.js";
 import { config } from "./config.js";
 import { GameManager } from "./gameManager.js";
-import { escapeMd } from "./format.js";
+import { errorMessage, escapeMd } from "./format.js";
 
 let activeChatId: number | undefined = config.allowedChatId;
 let awaitingChallengeUsername = false;
@@ -179,7 +179,7 @@ export function createBot(): { bot: Bot; gameManager: GameManager } {
           parse_mode: "Markdown",
         });
       } catch (err) {
-        await ctx.reply(`⚠️ Failed to challenge ${escapeMd(username)}: ${escapeMd((err as Error).message)}`, {
+        await ctx.reply(`⚠️ Failed to challenge ${escapeMd(username)}: ${escapeMd(errorMessage(err))}`, {
           parse_mode: "Markdown",
         });
       }

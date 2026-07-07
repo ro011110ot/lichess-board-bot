@@ -1,6 +1,7 @@
 import { createInterface, type Interface } from "node:readline/promises";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parse as parseEnv } from "dotenv";
+import { errorMessage } from "../src/format.js";
 
 const ENV_PATH = ".env";
 
@@ -19,7 +20,7 @@ async function validateTelegramToken(token: string): Promise<ValidationResult> {
     if (data.ok && data.result) return { ok: true, detail: `bot @${data.result.username}` };
     return { ok: false, error: data.description ?? `HTTP ${res.status}` };
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    return { ok: false, error: errorMessage(err) };
   }
 }
 
@@ -32,7 +33,7 @@ async function validateLichessToken(token: string): Promise<ValidationResult> {
     const data = (await res.json()) as { username: string };
     return { ok: true, detail: `account ${data.username}` };
   } catch (err) {
-    return { ok: false, error: (err as Error).message };
+    return { ok: false, error: errorMessage(err) };
   }
 }
 

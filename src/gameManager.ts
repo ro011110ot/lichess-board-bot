@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
-import { parseMoveInput, renderBoard, replayMoves, type Color } from "./chessUtils.js";
-import { escapeMd, formatClock } from "./format.js";
+import { parseMoveInput, renderBoard, replayMoves, toColor, type Color } from "./chessUtils.js";
+import { errorMessage, escapeMd, formatClockPair, formatClockSuffix } from "./format.js";
 import {
   declineDraw,
   getAccount,
@@ -59,7 +59,7 @@ export class GameManager {
       return "No game in progress on lichess right now.";
     }
     this.attachGame(currentGameId).catch((err) =>
-      this.notify(`⚠️ Failed to connect to game: ${escapeMd((err as Error).message)}`),
+      this.notify(`⚠️ Failed to connect to game: ${escapeMd(errorMessage(err))}`),
     );
     return `🔄 Found a game in progress, connecting: https://lichess.org/${currentGameId}`;
   }
@@ -94,7 +94,7 @@ export class GameManager {
           }
 
           this.attachGame(incomingGameId).catch((err) =>
-            this.notify(`⚠️ Failed to connect to game: ${escapeMd((err as Error).message)}`),
+            this.notify(`⚠️ Failed to connect to game: ${escapeMd(errorMessage(err))}`),
           );
         }
       } catch (err) {
@@ -129,7 +129,7 @@ export class GameManager {
       return `Already tracking a game: ${this.getActiveGameLink()}`;
     }
     this.withEventStreamPaused(() => seekGame(params)).catch((err) =>
-      this.notify(`⚠️ Seek failed: ${escapeMd((err as Error).message)}`),
+      this.notify(`⚠️ Seek failed: ${escapeMd(errorMessage(err))}`),
     );
     return `🔎 Looking for an opponent (${params.minutes}+${params.increment})... I'll message you here the moment it matches.`;
   }
@@ -201,10 +201,7 @@ export class GameManager {
 
     if (typeof state.wtime === "number") this.whiteTimeMs = state.wtime;
     if (typeof state.btime === "number") this.blackTimeMs = state.btime;
-    const clockSuffix =
-      this.whiteTimeMs !== null && this.blackTimeMs !== null
-        ? ` (⏱ white: ${formatClock(this.whiteTimeMs)}, black: ${formatClock(this.blackTimeMs)})`
-        : "";
+    const clockSuffix = formatClockSuffix(this.whiteTimeMs, this.blackTimeMs);
 
     if (uciMoves.length > this.appliedMoveCount && this.myColor) {
       for (let i = this.appliedMoveCount; i < uciMoves.length; i++) {
@@ -259,7 +256,7 @@ export class GameManager {
       return "No active game. Start one on lichess — I'll connect automatically.";
     }
 
-    const turnColor: Color = this.chess.turn() === "w" ? "white" : "black";
+    const turnColor = toColor(this.chess.turn());
     if (turnColor !== this.myColor) {
       return "⏳ It's not your turn.";
     }
@@ -272,64 +269,61 @@ export class GameManager {
     const uci = move.from + move.to + (move.promotion ?? "");
     try {
       await makeMove(this.gameId, uci);
-      const clockSuffix =
-        this.whiteTimeMs !== null && this.blackTimeMs !== null
-          ? ` (⏱ white: ${formatClock(this.whiteTimeMs)}, black: ${formatClock(this.blackTimeMs)})`
-          : "";
+      const clockSuffix = formatClockSuffix(this.whiteTimeMs, this.blackTimeMs);
       return `✅ *Move sent:* ${move.san}${clockSuffix}`;
     } catch (err) {
-      return `⚠️ Lichess rejected the move: ${escapeMd((err as Error).message)}`;
+      return `⚠️ Lichess rejected the move: ${escapeMd(errorMessage(err))}`;
+    }
+  }
+
+  /**
+   * Runs a Board API action against the active game, returning a chat reply. Guards against there
+   * being no active game and turns any thrown error into a `⚠️ {failurePrefix}: …` message, so the
+   * individual command handlers only have to supply their success text.
+   */
+  private async runGameAction(
+    action: (gameId: string) => Promise<void>,
+    onSuccess: () => string,
+    failurePrefix: string,
+  ): Promise<string> {
+    const gameId = this.gameId;
+    if (!gameId) {
+      return "No active game.";
+    }
+    try {
+      await action(gameId);
+      return onSuccess();
+    } catch (err) {
+      return `⚠️ ${failurePrefix}: ${escapeMd(errorMessage(err))}`;
     }
   }
 
   async resign(): Promise<string> {
-    if (!this.gameId) {
-      return "No active game.";
-    }
-    try {
-      await resignGame(this.gameId);
-      return "🏳️ You resigned.";
-    } catch (err) {
-      return `⚠️ Failed to resign: ${escapeMd((err as Error).message)}`;
-    }
+    return this.runGameAction((gameId) => resignGame(gameId), () => "🏳️ You resigned.", "Failed to resign");
   }
 
   /** Offers a draw, or accepts one already offered by the opponent. */
   async offerDraw(): Promise<string> {
-    if (!this.gameId) {
-      return "No active game.";
-    }
-    try {
-      await offerOrAcceptDraw(this.gameId);
-      return this.opponentOfferedDraw ? "🤝 Draw accepted." : "🤝 Draw offer sent.";
-    } catch (err) {
-      return `⚠️ Failed to offer a draw: ${escapeMd((err as Error).message)}`;
-    }
+    return this.runGameAction(
+      (gameId) => offerOrAcceptDraw(gameId),
+      () => (this.opponentOfferedDraw ? "🤝 Draw accepted." : "🤝 Draw offer sent."),
+      "Failed to offer a draw",
+    );
   }
 
   async declineDraw(): Promise<string> {
-    if (!this.gameId) {
-      return "No active game.";
-    }
-    try {
-      await declineDraw(this.gameId);
-      return "Draw offer declined.";
-    } catch (err) {
-      return `⚠️ Failed to decline the draw: ${escapeMd((err as Error).message)}`;
-    }
+    return this.runGameAction((gameId) => declineDraw(gameId), () => "Draw offer declined.", "Failed to decline the draw");
   }
 
   getStatus(): string {
     if (!this.gameId || !this.myColor) {
       return "No active game. Start one on lichess.org, or use /newgame — I'll connect automatically.";
     }
-    const turnColor: Color = this.chess.turn() === "w" ? "white" : "black";
+    const turnColor = toColor(this.chess.turn());
     const isMyTurn = turnColor === this.myColor;
     const turnLine = isMyTurn ? "🟢 *Your turn*" : "⏳ *Opponent's turn*";
-    const clockLine =
-      this.whiteTimeMs !== null && this.blackTimeMs !== null
-        ? `⏱ Clock: white ${formatClock(this.whiteTimeMs)} — black ${formatClock(this.blackTimeMs)}\n`
-        : "";
+    const clock = formatClockPair(this.whiteTimeMs, this.blackTimeMs);
+    const clockLine = clock ? `⏱ Clock: white ${clock.white} — black ${clock.black}\n` : "";
     const lastMoveLine = this.lastMoveSan ? `Last move: ${this.lastMoveSan}\n` : "";
     return (
       `Game: https://lichess.org/${this.gameId}\n` +
