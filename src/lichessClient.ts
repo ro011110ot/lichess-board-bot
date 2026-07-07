@@ -49,6 +49,23 @@ export async function getCurrentGameId(): Promise<string | null> {
   return data.nowPlaying[0]?.gameId ?? null;
 }
 
+/** Reads an HTTP response body to completion, yielding decoded text chunks and releasing the
+ * underlying reader when the stream ends or the consumer stops early. */
+async function* readResponseChunks(res: Response): AsyncGenerator<string> {
+  if (!res.body) throw new Error("Response has no body to stream");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      yield decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** Parses a newline-delimited JSON HTTP stream, yielding one object per non-empty line. */
 async function* streamNdjson(path: string, signal?: AbortSignal): AsyncGenerator<any> {
   const res = await lichessFetchOk(path, signal ? { signal } : {});
@@ -56,14 +73,10 @@ async function* streamNdjson(path: string, signal?: AbortSignal): AsyncGenerator
     throw new Error(`Stream ${path} returned no body`);
   }
   debugLog(`[lichess] stream open: ${path}`);
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
   let buffer = "";
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    for await (const chunk of readResponseChunks(res)) {
+      buffer += chunk;
       let newlineIndex: number;
       while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, newlineIndex).trim();
@@ -77,7 +90,6 @@ async function* streamNdjson(path: string, signal?: AbortSignal): AsyncGenerator
       }
     }
   } finally {
-    reader.releaseLock();
     debugLog(`[lichess] stream closed: ${path}`);
   }
 }
@@ -131,17 +143,12 @@ export async function seekGame(params: TimeControl & { rated: boolean }): Promis
   const res = await lichessFetchOk("/api/board/seek", { method: "POST", body });
   if (!res.body) return;
   debugLog("[lichess] seek stream open: /api/board/seek");
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const text = decoder.decode(value, { stream: true }).trim();
+    for await (const chunk of readResponseChunks(res)) {
+      const text = chunk.trim();
       debugLog(`[lichess] seek stream <- ${text ? text : "(heartbeat)"}`);
     }
   } finally {
-    reader.releaseLock();
     debugLog("[lichess] seek stream closed: /api/board/seek");
   }
 }

@@ -2,6 +2,11 @@ import { Chess, type Move } from "chess.js";
 
 export type Color = "white" | "black";
 
+/** Maps chess.js's single-letter turn code ("w"/"b") to our Color type. */
+export function toColor(turn: "w" | "b"): Color {
+  return turn === "w" ? "white" : "black";
+}
+
 export function applyUci(chess: Chess, uci: string): Move {
   const from = uci.slice(0, 2);
   const to = uci.slice(2, 4);

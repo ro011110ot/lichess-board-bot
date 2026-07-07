@@ -1,11 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Chess } from "chess.js";
-import { normalizeCastling, parseMoveInput, renderBoard, replayMoves } from "./chessUtils.js";
+import { normalizeCastling, parseMoveInput, renderBoard, replayMoves, toColor } from "./chessUtils.js";
 
 const START_FEN = new Chess().fen();
 const CASTLING_FEN = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
 const PROMOTION_FEN = "8/P7/8/8/8/8/8/k6K w - - 0 1";
+
+test("toColor", async (t) => {
+  await t.test("maps chess.js turn codes to Color", () => {
+    assert.equal(toColor("w"), "white");
+    assert.equal(toColor("b"), "black");
+  });
+});
 
 test("normalizeCastling", async (t) => {
   await t.test("converts digit-zero castling to the SAN letter-O form", () => {
